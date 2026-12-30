@@ -1,0 +1,81 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Frostweaver</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#070b1c;color:#eaf6ff;font:15px system-ui}
+video,canvas{position:fixed;inset:0;width:100%;height:100%}
+video{object-fit:cover;transform:scaleX(-1);filter:brightness(.45)}
+p{position:fixed;left:12px;right:12px;top:4px}
+</style>
+<video autoplay playsinline muted></video><canvas></canvas><p>Loading magic…</p>
+<script type="module">
+import {HandLandmarker,FilesetResolver} from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
+const video=document.querySelector('video'),cv=document.querySelector('canvas'),g=cv.getContext('2d'),msg=document.querySelector('p');
+const tips=[4,8,12,16,20],dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+let bits=[],ribbons=[],hands=[],state=[{},{}];
+function toScreen(p){
+  const k=Math.max(innerWidth/video.videoWidth,innerHeight/video.videoHeight);
+  return{x:(innerWidth-video.videoWidth*k)/2+(1-p.x)*video.videoWidth*k,y:(innerHeight-video.videoHeight*k)/2+p.y*video.videoHeight*k};
+}
+function burst(c,n){
+  for(let i=0;i<n;i++){const a=Math.random()*7,v=3+Math.random()*9;bits.push({x:c.x,y:c.y,vx:Math.cos(a)*v,vy:Math.sin(a)*v,l:1})}
+}
+function line(a,b,color,w){g.strokeStyle=color;g.lineWidth=w;g.beginPath();g.moveTo(a.x,a.y);g.lineTo(b.x,b.y);g.stroke()}
+function crystal(c,r,turn){
+  for(let i=0;i<6;i++){
+    const a=turn+i*Math.PI/3,at=(d,o=0)=>({x:c.x+Math.cos(a+o)*d,y:c.y+Math.sin(a+o)*d});
+    line(c,at(r),'#bfe9ff',2.5);
+    for(const f of[.45,.7]){line(at(r*f),at(r*(f+.2),.2),'#8fd3ff',1.5);line(at(r*f),at(r*(f+.2),-.2),'#8fd3ff',1.5)}
+  }
+}
+function frame(){
+  if(cv.width!==innerWidth||cv.height!==innerHeight){cv.width=innerWidth;cv.height=innerHeight}
+  g.clearRect(0,0,cv.width,cv.height);
+  g.globalCompositeOperation='lighter';g.lineCap='round';g.shadowColor='#7a9cff';g.shadowBlur=12;
+  const now=performance.now(),open=[];
+  hands.forEach((h,i)=>{
+    const s=state[i],palm=h[9],size=dist(h[0],palm);
+    const up=[8,12,16,20].filter(t=>dist(h[t],h[0])>size*1.6).length;
+    const pinch=dist(h[4],h[8])<size*.35&&up>1;
+    if(up===0)s.fist=now;
+    if(up===4){
+      if(now-(s.fist||-1e9)<600){burst(palm,80);s.fist=0}
+      crystal(palm,size*1.4,now/1500*(i?-1:1));open.push(h);
+    }
+    if(pinch){
+      if(!s.ribbon){s.ribbon=[];ribbons.push(s.ribbon)}
+      s.ribbon.push({x:h[8].x,y:h[8].y,t:now});
+    }else s.ribbon=null;
+    for(const t of tips){g.fillStyle='#eaf6ff';g.beginPath();g.arc(h[t].x,h[t].y,3,0,7);g.fill()}
+  });
+  if(open.length===2)for(const t of tips){
+    let a=open[0][t];const b=open[1][t];
+    for(let i=1;i<=8;i++){
+      const f=i/8,j=i<8?24:0,next={x:a.x+(b.x-a.x)/(9-i)+(Math.random()-.5)*j,y:open[0][t].y+(b.y-open[0][t].y)*f+(Math.random()-.5)*j};
+      line(a,next,'#b59cff',1.5);a=next;
+    }
+  }
+  for(const r of ribbons){
+    while(r.length&&now-r[0].t>2500)r.shift();
+    for(let i=1;i<r.length;i++){
+      line(r[i-1],r[i],`hsl(${170+(r[i].t/12)%120} 100% 70%)`,10*(1-(now-r[i].t)/2500));
+    }
+  }
+  ribbons=ribbons.filter(r=>r.length||state.some(s=>s.ribbon===r));
+  for(const b of bits){line(b,{x:b.x-b.vx*2,y:b.y-b.vy*2},`rgba(190,230,255,${b.l})`,3);b.x+=b.vx;b.y+=b.vy;b.vy+=.15;b.l-=.02}
+  bits=bits.filter(b=>b.l>0);
+}
+try{
+  video.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user",width:{ideal:1280},height:{ideal:720}}});
+  await video.play();
+  const files=await FilesetResolver.forVisionTasks("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm");
+  const tracker=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:"https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task",delegate:"GPU"},runningMode:"VIDEO",numHands:2});
+  msg.textContent='Open palm: ice crystal. Two open palms: lightning. Pinch: paint light. Fist then open: burst.';
+  let last=-1;
+  (function loop(){
+    if(video.currentTime!==last){last=video.currentTime;hands=tracker.detectForVideo(video,performance.now()).landmarks.map(l=>l.map(toScreen)).sort((a,b)=>a[0].x-b[0].x)}
+    frame();requestAnimationFrame(loop);
+  })();
+}catch(e){msg.textContent='Could not start: '+e.message+'. Open this from an https link and allow the camera.'}
+</script>
